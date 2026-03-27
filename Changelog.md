@@ -2,6 +2,16 @@
 
 #### v0.x.x – Draft
 
+##### Added
+
+- Implemented true real-time streaming support (SSE) for the OpenAI-compatible chat completions endpoint using chunked generation.
+- Enhanced message parsing to correctly handle list-based message content in chat requests.
+
+##### Changed
+
+- Updated the default Gemini model to `gemini-3.1-pro` in configuration files and fallback logic.
+- Upgraded the `gemini-webapi` dependency to `^1.21.0` and updated lockfile dependencies.
+
 ##### Fixed
 
 - Added missing `nodriver` and `platformdirs` dependencies to `pyproject.toml` for `g4f` server compatibility.
