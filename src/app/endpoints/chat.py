@@ -13,11 +13,6 @@ router = APIRouter()
 
 @router.post("/translate")
 async def translate_chat(request: GeminiRequest):
-    try:
-        gemini_client = get_gemini_client()
-    except GeminiClientNotInitializedError as e:
-        raise HTTPException(status_code=503, detail=str(e))
-
     session_manager = get_translate_session_manager()
     if not session_manager:
         raise HTTPException(status_code=503, detail="Session manager is not initialized.")
