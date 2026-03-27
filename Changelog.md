@@ -6,11 +6,13 @@
 
 - Implemented true real-time streaming support (SSE) for the OpenAI-compatible chat completions endpoint using chunked generation.
 - Enhanced message parsing to correctly handle list-based message content in chat requests.
-
+  - Added `get_response_stream` and `get_chat_response` to `SessionManager` to handle stateful conversation tracking.
+  - Refactored `/v1/chat/completions` endpoint to use the new chat manager instead of building and sending stateless, monolithic string prompts.
 ##### Changed
 
 - Updated the default Gemini model to `gemini-3.1-pro` in configuration files and fallback logic.
 - Upgraded the `gemini-webapi` dependency to `^1.21.0` and updated lockfile dependencies.
+- Refactored the chat completions endpoint (`/v1/chat/completions`) to utilize the new session manager instead of concatenating and sending stateless, monolithic prompts.
 
 ##### Fixed
 

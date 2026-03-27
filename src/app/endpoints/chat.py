@@ -4,7 +4,7 @@ from fastapi import APIRouter, HTTPException
 from app.logger import logger
 from schemas.request import GeminiRequest, OpenAIChatRequest
 from app.services.gemini_client import get_gemini_client, GeminiClientNotInitializedError
-from app.services.session_manager import get_translate_session_manager
+from app.services.session_manager import get_translate_session_manager, get_gemini_chat_manager
 
 import json
 from fastapi.responses import StreamingResponse
@@ -68,21 +68,26 @@ def convert_to_openai_format(response_text: str, model: str, stream: bool = Fals
         },
     }
 
+async def get_response_stream(user_id: str, session_id: str):
+    """Handles streaming responses for a stateful session."""
+    pass
+
+def get_chat_response(user_id: str, session_id: str):
+    """Handles non-streaming responses with conversation history."""
+    pass
+
 @router.post("/v1/chat/completions")
 async def chat_completions(request: OpenAIChatRequest):
-    try:
-        gemini_client = get_gemini_client()
-    except GeminiClientNotInitializedError as e:
-        raise HTTPException(status_code=503, detail=str(e))
+    chat_manager = get_gemini_chat_manager()
+    if not chat_manager:
+        raise HTTPException(status_code=503, detail="Chat session manager is not initialized.")
 
     is_stream = request.stream if request.stream is not None else False
 
     if not request.messages:
         raise HTTPException(status_code=400, detail="No messages provided.")
 
-    # Build conversation prompt with system prompt and full history
-    conversation_parts = []
-
+    valid_messages = []
     for msg in request.messages:
         role = msg.get("role", "user")
         content = msg.get("content", "")
@@ -97,20 +102,11 @@ async def chat_completions(request: OpenAIChatRequest):
                     text_parts.append(part)
             content = " ".join(text_parts)
 
-        if not content:
-            continue
+        if content:
+            valid_messages.append({"role": role, "content": content})
 
-        if role == "system":
-            conversation_parts.append(f"System: {content}")
-        elif role == "user":
-            conversation_parts.append(f"User: {content}")
-        elif role == "assistant":
-            conversation_parts.append(f"Assistant: {content}")
-
-    if not conversation_parts:
+    if not valid_messages:
         raise HTTPException(status_code=400, detail="No valid messages found.")
-
-    final_prompt = "\n\n".join(conversation_parts)
 
     if not request.model:
         raise HTTPException(status_code=400, detail="Model not specified.")
@@ -131,8 +127,8 @@ async def chat_completions(request: OpenAIChatRequest):
                 }
                 yield f"data: {json.dumps(role_chunk)}\n\n"
 
-                # Stream the content chunks as they arrive from Gemini
-                async for chunk in gemini_client.generate_content_stream(message=final_prompt, model=model_name, files=None):
+                # Stream the content chunks as they arrive from Gemini session
+                async for chunk in chat_manager.get_response_stream(model_name, valid_messages, files=None):
                     if chunk.text_delta:
                         data_chunk = convert_to_openai_format(chunk.text_delta, model_name, stream=True)
                         yield f"data: {json.dumps(data_chunk)}\n\n"
@@ -147,7 +143,7 @@ async def chat_completions(request: OpenAIChatRequest):
             return StreamingResponse(event_generator(), media_type="text/event-stream")
         else:
             # Generate the full response for non-streaming requests
-            response = await gemini_client.generate_content(message=final_prompt, model=model_name, files=None)
+            response = await chat_manager.get_chat_response(model_name, valid_messages, files=None)
             return convert_to_openai_format(response.text, model_name, stream=False)
             
     except Exception as e:

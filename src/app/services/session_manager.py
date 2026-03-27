@@ -8,23 +8,101 @@ class SessionManager:
         self.client = client
         self.session = None
         self.model = None
+        self.last_client_messages = None
         self.lock = asyncio.Lock()
+
+    async def get_response_stream(self, model, messages, files=None):
+        """
+        Stateful streaming response. Detects if it can continue an existing session.
+        """
+        async with self.lock:
+            new_prompt = messages[-1].get("content", "")
+            model_value = model.value if hasattr(model, "value") else model
+
+            is_continuation = False
+            if self.session is not None and self.model == model_value and self.last_client_messages is not None:
+                # If the client appended exactly [Assistant Response, New User Prompt]
+                if len(messages) >= 2 and messages[:-2] == self.last_client_messages:
+                    is_continuation = True
+                # If the client appended ONLY the [New User Prompt] (some clients do this)
+                elif len(messages) >= 1 and messages[:-1] == self.last_client_messages:
+                    is_continuation = True
+
+            if not is_continuation:
+                logger.info("Starting a fresh stateful session (Context changed or new chat).")
+                
+                full_initial_prompt = ""
+                for msg in messages:
+                    role = msg.get("role", "user")
+                    content = msg.get("content", "")
+                    full_initial_prompt += f"{role.capitalize()}: {content}\n\n"
+                
+                self.session = self.client.start_chat(model=model_value)
+                self.model = model_value
+                self.last_client_messages = list(messages)
+                
+                async for chunk in self.session.send_message_stream(prompt=full_initial_prompt, files=files):
+                    yield chunk
+            else:
+                logger.info("Continuing existing session. Skipping history upload for speed.")
+                self.last_client_messages = list(messages)
+                
+                if isinstance(new_prompt, list):
+                    text_parts = [p.get("text", "") if isinstance(p, dict) else str(p) for p in new_prompt]
+                    new_prompt = " ".join(text_parts)
+
+                async for chunk in self.session.send_message_stream(prompt=new_prompt, files=files):
+                    yield chunk
+
+    async def get_chat_response(self, model, messages, files=None):
+        """
+        Stateful non-streaming response. Detects if it can continue an existing session.
+        """
+        async with self.lock:
+            new_prompt = messages[-1].get("content", "")
+            model_value = model.value if hasattr(model, "value") else model
+
+            is_continuation = False
+            if self.session is not None and self.model == model_value and self.last_client_messages is not None:
+                if len(messages) >= 2 and messages[:-2] == self.last_client_messages:
+                    is_continuation = True
+                elif len(messages) >= 1 and messages[:-1] == self.last_client_messages:
+                    is_continuation = True
+
+            if not is_continuation:
+                logger.info("Starting a fresh stateful session (Context changed or new chat).")
+                
+                full_initial_prompt = ""
+                for msg in messages:
+                    role = msg.get("role", "user")
+                    content = msg.get("content", "")
+                    full_initial_prompt += f"{role.capitalize()}: {content}\n\n"
+                
+                self.session = self.client.start_chat(model=model_value)
+                self.model = model_value
+                self.last_client_messages = list(messages)
+                
+                return await self.session.send_message(prompt=full_initial_prompt, files=files)
+            else:
+                logger.info("Continuing existing session. Skipping history upload for speed.")
+                self.last_client_messages = list(messages)
+                
+                if isinstance(new_prompt, list):
+                    text_parts = [p.get("text", "") if isinstance(p, dict) else str(p) for p in new_prompt]
+                    new_prompt = " ".join(text_parts)
+
+                return await self.session.send_message(prompt=new_prompt, files=files)
 
     async def get_response(self, model, message, images):
         async with self.lock:
             # Start a new session if none exists or the model has changed
             if self.session is None or self.model != model:
-                if self.session is not None:
-                    # Closing the session is handled by the library's internal logic
-                    pass
                 # If model is an Enum, use its value
                 model_value = model.value if hasattr(model, "value") else model
                 self.session = self.client.start_chat(model=model_value)
                 self.model = model
 
             try:
-                # FIX: The underlying library `gemini-webapi` has changed its keyword arguments
-                # in a recent update. `message` is now `prompt` and `images` is now `files`.
                 return await self.session.send_message(prompt=message, files=images)
             except Exception as e:
                 logger.error(f"Error in session get_response: {e}", exc_info=True)
